@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: |cffff9933Rank Watch|r
+## Notes: Highlights action bar spells that are not your highest learned rank.
+## Notes-ruRU: Подсвечивает на панелях заклинания, стоящие не максимального выученного уровня.
+## Author: bachkovsky
+## Version: 1.0.0
+## SavedVariables: RankWatchDB
+
+RankWatch.lua

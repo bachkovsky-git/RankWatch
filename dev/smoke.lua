@@ -1,0 +1,66 @@
+-- Запуск: lua5.1 dev/smoke.lua  (заглушка API игры, проверка логики подсветки)
+local spells = { -- id -> {name, subtext}
+    [585] = {"Кара", "Уровень 1"}, [591] = {"Кара", "Уровень 2"}, [598] = {"Кара", "Уровень 3"},
+    [2050] = {"Малое исцеление", "Уровень 1"}, [2052] = {"Малое исцеление", "Уровень 2"},
+    [17] = {"Слово силы: Щит", "Уровень 1"}, [586] = {"Уход в тень", ""},
+    [100] = {"Только имя", "Уровень 1"}, [101] = {"Только имя", "Уровень 4"},
+}
+local book = {585, 591, 598, 2050, 2052, 17, 586, 100}  -- 101 выучен, но в книге не показан
+local byName = { ["Кара"] = 598, ["Малое исцеление"] = 2052, ["Слово силы: Щит"] = 17, ["Только имя"] = 101, ["Уход в тень"] = 586 }
+local actions = { [1] = {"spell", 591}, [2] = {"spell", 598}, [3] = {"spell", 2050}, [4] = {"spell", 17},
+    [5] = {"spell", 586}, [6] = {"macro", 585, "spell"}, [7] = {"item", 5}, [8] = {"spell", 100} }
+
+wipe = function(t) for k in pairs(t) do t[k] = nil end end
+Enum = { SpellBookSpellBank = { Player = 0 }, SpellBookItemType = { Spell = 1 } }
+C_Spell = {
+    GetSpellSubtext = function(id) return spells[id] and spells[id][2] end,
+    GetSpellName = function(id) return spells[id] and spells[id][1] end,
+    GetSpellInfo = function(x) local id = byName[x]; return id and { spellID = id } end,
+}
+C_SpellBook = {
+    GetNumSpellBookSkillLines = function() return 1 end,
+    GetSpellBookSkillLineInfo = function() return { itemIndexOffset = 0, numSpellBookItems = #book } end,
+    GetSpellBookItemInfo = function(slot) local id = book[slot]
+        return { spellID = id, actionID = id, itemType = 1, name = spells[id][1], subName = spells[id][2], isPassive = false } end,
+    IsSpellBookItemLowRank = function() return false end,
+}
+C_ActionBar = {}
+C_Texture = { GetAtlasInfo = function() return {} end }
+GetActionInfo = function(slot) local a = actions[slot]; if a then return a[1], a[2], a[3] end end
+local timers = {}
+C_Timer = { After = function(_, f) timers[#timers + 1] = f end }
+local function region()
+    local r = { shown = false }
+    for _, m in ipairs{"SetAtlas", "SetPoint", "SetVertexColor", "SetAllPoints", "SetColorTexture", "SetTextColor"} do r[m] = function() end end
+    r.Show = function(s) s.shown = true end; r.Hide = function(s) s.shown = false end
+    r.SetText = function(s, t) s.text = t end
+    return r
+end
+hooksecurefunc = function(t, k, f) local o = t[k]; t[k] = function(...) o(...); f(...) end end
+for i = 1, 12 do
+    _G["ActionButton" .. i] = { action = i, Update = function() end, GetName = function() return "ActionButton" .. i end,
+        CreateTexture = region, CreateFontString = region }
+end
+SlashCmdList = {}
+local handler
+CreateFrame = function() return { RegisterEvent = function(_, e) if e == "LEARNED_SPELL_IN_TAB" then error("unknown event") end end,
+    SetScript = function(_, _, f) handler = f end } end
+
+assert(loadfile("RankWatch.lua"))("RankWatch")
+local f = {}
+f.RegisterEvent = function(_, e) if e == "LEARNED_SPELL_IN_TAB" then error("unknown event") end end
+handler(f, "PLAYER_LOGIN")
+for _, t in ipairs(timers) do t() end
+
+local function shown(i) local m = _G["ActionButton" .. i].RankWatchMark; return m and m.border.shown and m.text.text or false end
+local expect = { [1] = "2/3", [2] = false, [3] = "1/2", [4] = false, [5] = false, [6] = false, [7] = false, [8] = "1/4" }
+for i, want in pairs(expect) do
+    assert(shown(i) == want, ("кнопка %d: ожидалось %s, получено %s"):format(i, tostring(want), tostring(shown(i))))
+end
+SlashCmdList.RANKWATCH("macros")
+assert(shown(6) == "1/3", "макрос после /rw macros")
+actions[1] = {"spell", 598}; ActionButton1:Update()
+assert(shown(1) == false, "снятие подсветки после замены")
+SlashCmdList.RANKWATCH("toggle"); assert(shown(3) == false, "выключение")
+SlashCmdList.RANKWATCH("toggle"); SlashCmdList.RANKWATCH(""); SlashCmdList.RANKWATCH("debug")
+print("OK")
