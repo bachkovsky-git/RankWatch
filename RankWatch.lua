@@ -14,7 +14,7 @@ local PREFIX = "|cffff9933Rank Watch:|r "
 
 local DB
 local CHAR -- per character part of DB: what the trainer was seen to offer
-local defaults = { enabled = true, macros = false }
+local defaults = { enabled = true, macros = false, redGlow = true, trainGlow = true, text = true }
 
 local buttons = {}
 local best = {}      -- spell name -> highest learned rank number
@@ -259,13 +259,14 @@ local function UpdateButton(button)
             rank, top, color = LowRank(spellID)
         end
     end
-    if rank then
+    local glow = rank and ((color == TRAIN_COLOR and DB.trainGlow) or (color ~= TRAIN_COLOR and DB.redGlow))
+    if rank and (glow or DB.text) then
         local mark = Mark(button)
         mark.tint:SetVertexColor(color[1], color[2], color[3], color[4] or 1)
         mark.text:SetTextColor(color[1], color[2], color[3])
-        mark.border:Show()
+        mark.border:SetShown(glow and true or false)
+        mark.text:SetShown(DB.text and true or false)
         mark.text:SetText(top and (rank .. "/" .. top) or tostring(rank))
-        mark.text:Show()
     elseif button.RankWatchMark then
         button.RankWatchMark.border:Hide()
         button.RankWatchMark.text:Hide()
@@ -348,6 +349,57 @@ local function Debug()
     end
 end
 
+-- Settings page: Esc > Options > AddOns > Rank Watch, or /rw config.
+local OPTIONS = {
+    { "enabled", "Включить аддон", 0 },
+    { "redGlow", "Красное сияние: на панели стоит не старший из выученных уровней", 1 },
+    { "trainGlow", "Серо-голубое сияние: следующий уровень можно выучить у учителя", 1 },
+    { "text", "Подпись на кнопке: какой уровень стоит и какой доступен", 1 },
+    { "macros", "Проверять макросы", 1 },
+}
+local optionsCategory
+
+local function CreateOptions()
+    if not (Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory) then
+        return
+    end
+    local panel = CreateFrame("Frame")
+    local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 16, -16)
+    title:SetText("Rank Watch")
+    local note = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    note:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
+    note:SetText("Отмечает на панелях заклинания не максимального уровня. Изменения применяются сразу.")
+    local checks = {}
+    for index, option in ipairs(OPTIONS) do
+        local key, label, indent = option[1], option[2], option[3]
+        local check = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+        check:SetPoint("TOPLEFT", 14 + indent * 20, -40 - index * 32)
+        local text = check.Text or check.text
+        if not text then
+            text = check:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+            text:SetPoint("LEFT", check, "RIGHT", 2, 0)
+        end
+        text:SetText(label)
+        check:SetScript("OnClick", function(self)
+            DB[key] = self:GetChecked() and true or false
+            UpdateAll()
+        end)
+        checks[key] = check
+    end
+    local function Refresh()
+        for key, check in pairs(checks) do
+            check:SetChecked(DB[key] and true or false)
+        end
+    end
+    panel:SetScript("OnShow", Refresh)
+    panel.OnRefresh = Refresh
+    panel.OnCommit = function() end
+    panel.OnDefault = function() end
+    optionsCategory = Settings.RegisterCanvasLayoutCategory(panel, "Rank Watch")
+    Settings.RegisterAddOnCategory(optionsCategory)
+end
+
 local function OnOff(value)
     return value and "включена" or "выключена"
 end
@@ -366,8 +418,14 @@ SlashCmdList.RANKWATCH = function(msg)
         print(PREFIX .. "проверка макросов " .. OnOff(DB.macros) .. ".")
     elseif msg == "debug" then
         Debug()
+    elseif msg == "config" or msg == "options" then
+        if optionsCategory and Settings.OpenToCategory then
+            Settings.OpenToCategory(optionsCategory:GetID())
+        else
+            print(PREFIX .. "окно настроек в этом клиенте недоступно.")
+        end
     else
-        print(PREFIX .. "команды: /rw (список), /rw toggle (вкл/выкл), /rw macros (проверять макросы), /rw debug.")
+        print(PREFIX .. "команды: /rw (список), /rw config (настройки), /rw toggle (вкл/выкл), /rw macros (проверять макросы), /rw debug.")
     end
     UpdateAll()
 end
@@ -403,6 +461,7 @@ frame:SetScript("OnEvent", function(self, event)
         RACE = select(3, UnitRace("player"))
         FACTION = UnitFactionGroup("player")
         CollectButtons()
+        CreateOptions()
         -- An event name this client does not know makes RegisterEvent throw.
         for name in pairs(SPELL_EVENTS) do
             pcall(self.RegisterEvent, self, name)

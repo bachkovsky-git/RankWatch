@@ -54,6 +54,10 @@ local function region()
     local r = { shown = false }
     for _, m in ipairs{"SetSize", "SetVertexColor", "SetDesaturated", "SetLooping", "SetTarget", "SetDuration", "SetFlipBookRows", "SetFlipBookColumns", "SetFlipBookFrames", "SetFlipBookFrameWidth", "SetFlipBookFrameHeight", "Play", "Stop", "SetScript", "SetAtlas", "SetPoint", "SetVertexColor", "SetAllPoints", "SetColorTexture", "SetTextColor"} do r[m] = function() end end
     r.Show = function(s) s.shown = true end; r.Hide = function(s) s.shown = false end
+    r.SetShown = function(s, v) s.shown = v end
+    r.SetChecked = function(s, v) s.checked = v end; r.GetChecked = function(s) return s.checked end
+    r.scripts = {}; r.SetScript = function(s, name, f) s.scripts[name] = f end
+    r.CreateFontString = region
     r.SetText = function(s, t) s.text = t end
     r.SetTextColor = function(s, red, green) s.orange = green > 0.3 end
     r.CreateTexture = region; r.CreateAnimationGroup = region; r.CreateAnimation = region
@@ -66,7 +70,10 @@ for i = 1, 12 do
 end
 SlashCmdList = {}
 local handler
-CreateFrame = function(_, _, parent) if parent then return region() end return { RegisterEvent = function(_, e) if e == "LEARNED_SPELL_IN_TAB" then error("unknown event") end end,
+local created = {}
+Settings = { RegisterCanvasLayoutCategory = function(panel) created.panel = panel; return { GetID = function() return 7 end } end,
+    RegisterAddOnCategory = function(c) created.category = c end, OpenToCategory = function(id) created.opened = id end }
+CreateFrame = function(kind, _, parent) if parent or handler then local w = region(); if kind == "CheckButton" then created[#created + 1] = w end; return w end return { RegisterEvent = function(_, e) if e == "LEARNED_SPELL_IN_TAB" then error("unknown event") end end,
     SetScript = function(_, _, f) handler = f end } end
 
 assert(loadfile("RankWatch.lua"))("RankWatch")
@@ -103,4 +110,18 @@ assert(shown(9) == "2/3" and orange(9), "ранг 3 по таблице на 60 
 assert(shown(5) == false, "требование с другим именем не считается рангом")
 SlashCmdList.RANKWATCH("toggle"); assert(shown(3) == false, "выключение")
 SlashCmdList.RANKWATCH("toggle"); SlashCmdList.RANKWATCH(""); SlashCmdList.RANKWATCH("debug")
+-- окно настроек
+assert(created.panel and created.category and #created == 5, "панель настроек с пятью галочками зарегистрирована")
+created.panel.scripts.OnShow()
+for _, check in ipairs(created) do assert(check.checked == true, "галочки отражают настройки") end
+SlashCmdList.RANKWATCH("config"); assert(created.opened == 7, "/rw config открывает настройки")
+local function glow(i) return _G["ActionButton" .. i].RankWatchMark.border.shown end
+assert(glow(9) and glow(3), "сияние включено по умолчанию")
+created[3].checked = false; created[3].scripts.OnClick(created[3])  -- сияние «у учителя»
+assert(not glow(9) and shown(9) == false and _G.ActionButton9.RankWatchMark.text.shown, "сияние учителя выключено, подпись осталась")
+assert(glow(3), "красное сияние не затронуто")
+created[4].checked = false; created[4].scripts.OnClick(created[4])  -- подпись
+assert(not _G.ActionButton9.RankWatchMark.text.shown and glow(3) and not _G.ActionButton3.RankWatchMark.text.shown, "подписи выключены")
+created[2].checked = false; created[2].scripts.OnClick(created[2])  -- красное сияние
+assert(not glow(3), "красное сияние выключено")
 print("OK")
