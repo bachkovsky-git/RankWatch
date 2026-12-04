@@ -6,12 +6,18 @@ local spells = { -- id -> {name, subtext}
     [100] = {"Только имя", "Уровень 1"}, [101] = {"Только имя", "Уровень 4"},
     [592] = {"Слово силы: Щит", "Уровень 2"}, [600] = {"Слово силы: Щит", "Уровень 3"},
     [984] = {"Кара", "Уровень 4"}, [9484] = {"Сковывание нежити", ""},
+    [601] = {"Слово силы: Щит", "Уровень 9"}, [9999] = {"Другое заклинание", ""},
 }
 -- ещё не выучены: id -> уровень изучения
 local future = { [592] = 12, [600] = 18, [984] = 14 }
 local playerLevel = 14
 UnitLevel = function() return playerLevel end
 UnitName = function() return "Тест" end
+UnitClass = function() return "Жрец", "PRIEST" end
+UnitRace = function() return "Человек", "Human", 1 end
+UnitFactionGroup = function() return "Alliance" end
+-- урезанная таблица в формате Data.lua; 601 только для другой расы, 9999 с другим именем (не ранг)
+RankWatchNext = { PRIEST = { [17] = {{601, 2, 3}, {592, 12}}, [592] = {{600, 18}}, [598] = {{984, 14}}, [9484] = {{9485, 40}}, [586] = {{9999, 2}} } }
 strjoin = function(sep, ...) return table.concat({...}, sep) end
 tostringall = function(...) local t = {...}; for i = 1, select("#", ...) do t[i] = tostring(t[i]) end; return unpack(t, 1, select("#", ...)) end
 -- окно учителя: Оковы без текста ранга на панели, у учителя уровень 2
@@ -36,6 +42,7 @@ C_SpellBook = {
     GetSpellBookItemInfo = function(slot) local id = book[slot]
         return { spellID = id, actionID = id, itemType = future[id] and 2 or 1, name = spells[id][1], subName = spells[id][2], isPassive = false } end,
     IsSpellBookItemLowRank = function() return false end,
+    IsSpellKnown = function(id) for _, known in ipairs(book) do if known == id and not future[id] then return true end end return false end,
     GetSpellBookItemLevelLearned = function(slot) return future[book[slot]] or 1 end,
 }
 C_ActionBar = {}
@@ -87,7 +94,13 @@ assert(shown(9) == "1/2" and orange(9), "ранг из окна учителя")
 services[1][2] = "used"; book[#book + 1] = 9485; spells[9485] = {"Сковывание нежити", "Уровень 2"}; byName["Сковывание нежити"] = 9485
 handler(f, "TRAINER_UPDATE"); for _, t in ipairs(timers) do t() end
 assert(shown(9) == "1/2" and not orange(9), "после покупки сияние красное: выучен старший ранг")
-assert(#RankWatchDB.dump > 0, "диагностика сохранена")
+services[1] = {"Сковывание нежити", "available", nil, 60, "Уровень 3"}; spells[10955] = {"Сковывание нежити", "Уровень 3"}
+RankWatchNext.PRIEST[9485] = {{10955, 60}}; actions[9] = {"spell", 9485}
+playerLevel = 59; handler(f, "TRAINER_UPDATE"); for _, t in ipairs(timers) do t() end
+assert(shown(9) == false, "ранг 3 ещё не по уровню")
+playerLevel = 60; handler(f, "PLAYER_LEVEL_UP"); for _, t in ipairs(timers) do t() end
+assert(shown(9) == "2/3" and orange(9), "ранг 3 по таблице на 60 уровне")
+assert(shown(5) == false, "требование с другим именем не считается рангом")
 SlashCmdList.RANKWATCH("toggle"); assert(shown(3) == false, "выключение")
 SlashCmdList.RANKWATCH("toggle"); SlashCmdList.RANKWATCH(""); SlashCmdList.RANKWATCH("debug")
 print("OK")

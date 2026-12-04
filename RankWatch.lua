@@ -18,16 +18,15 @@ local defaults = { enabled = true, macros = false }
 
 local buttons = {}
 local best = {}      -- spell name -> highest learned rank number
-local trainable = {} -- spell name -> highest rank the trainer can teach at the current level,
-                      -- or true when the rank number of that spell is not known yet
+local trainable = {} -- spell name -> highest rank the trainer was seen to offer for the current level
 local lowBook = {}   -- spellID -> true when the spellbook itself calls it a low rank
 local bookDirty = true
-local futureCount = 0 -- not yet learned spells the spellbook lists, for /rw debug
+local CLASS_NEXT      -- RankWatchNext (Data.lua) for the character's class
+local RACE, FACTION
 local pending = false
 
 local PLAYER_BANK = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or 0
 local SPELL_ITEM = Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.Spell or 1
-local FUTURE_ITEM = Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.FutureSpell or 2
 
 local function RankNumber(text)
     return text and tonumber(text:match("%d+")) or nil
@@ -37,31 +36,18 @@ local function SpellRank(spellID)
     return RankNumber(C_Spell.GetSpellSubtext(spellID))
 end
 
--- Raw findings of the last scan, saved with the settings so they can be read from disk.
-local function Note(...)
-    local dump = DB.dump
-    if #dump < 300 then
-        dump[#dump + 1] = strjoin("|", tostringall(...))
+local function Known(spellID)
+    if C_SpellBook.IsSpellKnown then
+        return C_SpellBook.IsSpellKnown(spellID)
     end
-end
-
-local function Offer(name, rank)
-    local have = trainable[name]
-    if rank == true then
-        trainable[name] = have or true
-    elseif have == nil or have == true or rank > have then
-        trainable[name] = rank
-    end
+    return IsPlayerSpell and IsPlayerSpell(spellID) or false
 end
 
 local function ScanSpellBook()
     wipe(best)
     wipe(lowBook)
     wipe(trainable)
-    futureCount = 0
-    DB.dump = {}
     bookDirty = false
-    local level = UnitLevel("player")
     for line = 1, C_SpellBook.GetNumSpellBookSkillLines() do
         local info = C_SpellBook.GetSpellBookSkillLineInfo(line)
         if info then
@@ -77,43 +63,17 @@ local function ScanSpellBook()
                         and C_SpellBook.IsSpellBookItemLowRank(slot, PLAYER_BANK) then
                         lowBook[id] = true
                     end
-                elseif item and item.itemType == FUTURE_ITEM and not item.isPassive and not item.isOffSpec then
-                    -- Not learned yet. The spellbook treats such a spell as waiting at the
-                    -- trainer once the character has reached the level it is learned at.
-                    local id = item.spellID or item.actionID
-                    local rank = RankNumber(item.subName) or (id and SpellRank(id))
-                    local learnedAt = C_SpellBook.GetSpellBookItemLevelLearned(slot, PLAYER_BANK)
-                    Note("future", id, item.name, item.subName, learnedAt)
-                    if not rank and id and C_Spell.RequestLoadSpellData then
-                        C_Spell.RequestLoadSpellData(id) -- SPELL_TEXT_UPDATE brings the rank text
-                    end
-                    if item.name and learnedAt and learnedAt <= level then
-                        Offer(item.name, rank or true)
-                    end
                 end
             end
         end
     end
-    -- Second source: the list of spells the class gets at each level up to the current one.
-    if C_SpellBook.GetCurrentLevelSpells then
-        for lvl = 1, level do
-            for _, id in ipairs(C_SpellBook.GetCurrentLevelSpells(lvl) or {}) do
-                local known = C_SpellBook.IsSpellKnownOrInSpellBook and C_SpellBook.IsSpellKnownOrInSpellBook(id)
-                if not known then
-                    local name, rank = C_Spell.GetSpellName(id), SpellRank(id)
-                    Note("level", id, name, rank, lvl)
-                    if name and rank then
-                        Offer(name, rank)
-                    end
-                end
-            end
-        end
-    end
-    -- Third source: what the class trainer listed the last time its window was open.
+    -- What the class trainer listed the last time its window was open. It backs up
+    -- the built-in table (Data.lua) when the game has changed since the table was made.
+    local level = UnitLevel("player")
     for name, ranks in pairs(CHAR.trainer) do
         for rank, reqLevel in pairs(ranks) do
-            if reqLevel <= level then
-                Offer(name, rank)
+            if reqLevel <= level and rank > (trainable[name] or 0) then
+                trainable[name] = rank
             end
         end
     end
@@ -156,6 +116,47 @@ local function BestRank(name)
     return rank
 end
 
+-- The spell the trainer teaches this character on top of spellID, from Data.lua:
+-- { nextSpellID, level, raceID, faction }. Only a spell of the same name counts as a rank.
+local function NextRank(spellID, name)
+    local list = CLASS_NEXT and CLASS_NEXT[spellID]
+    if not list then
+        return
+    end
+    for _, entry in ipairs(list) do
+        if (not entry[3] or entry[3] == 0 or entry[3] == RACE) and (not entry[4] or entry[4] == FACTION)
+            and C_Spell.GetSpellName(entry[1]) == name then
+            return entry
+        end
+    end
+end
+
+-- Highest rank above spellID that is not learned yet although the character
+-- has the level for it. Returns its rank number.
+local function TrainerRank(spellID, name, rank)
+    local level = UnitLevel("player")
+    local id, steps, found, foundID = spellID, 0, nil, nil
+    for _ = 1, 20 do
+        local entry = NextRank(id, name)
+        if not entry or entry[2] > level then
+            break
+        end
+        id, steps = entry[1], steps + 1
+        if not Known(id) then
+            found, foundID = steps, id
+        end
+    end
+    if not found then
+        return
+    end
+    local base = rank or 1
+    local top = SpellRank(foundID)
+    if not top or top <= base then
+        top = base + found
+    end
+    return top
+end
+
 -- Returns rank, bestRank, color when spellID is a lower rank of a learned spell
 -- or of a spell the trainer can teach now.
 local function LowRank(spellID)
@@ -170,12 +171,13 @@ local function LowRank(spellID)
         if (rank or 1) < top then
             return rank or 1, top, GLOW_COLOR
         end
-    end
-    local train = name and trainable[name]
-    if train == true and rank then
-        return rank, "+", TRAIN_COLOR
-    elseif train and train ~= true and (rank or 1) < train then
-        return rank or 1, train, TRAIN_COLOR
+        local train = TrainerRank(spellID, name, rank)
+        if not train and trainable[name] and (rank or 1) < trainable[name] then
+            train = trainable[name]
+        end
+        if train and train > top then
+            return rank or 1, train, TRAIN_COLOR
+        end
     end
     if lowBook[spellID] then
         return rank or 0, nil, GLOW_COLOR
@@ -262,7 +264,7 @@ local function UpdateButton(button)
         mark.tint:SetVertexColor(color[1], color[2], color[3])
         mark.text:SetTextColor(color[1], color[2], color[3])
         mark.border:Show()
-        mark.text:SetText(top == "+" and (rank .. "+") or top and (rank .. "/" .. top) or tostring(rank))
+        mark.text:SetText(top and (rank .. "/" .. top) or tostring(rank))
         mark.text:Show()
     elseif button.RankWatchMark then
         button.RankWatchMark.border:Hide()
@@ -272,16 +274,6 @@ end
 
 local function UpdateAll()
     pending = false
-    if bookDirty then
-        ScanSpellBook()
-        Note("player", UnitLevel("player"))
-        for _, button in ipairs(buttons) do
-            local kind, id = GetActionInfo(button.action or 0)
-            if kind == "spell" and id then
-                Note("bar", button:GetName(), id, C_Spell.GetSpellName(id), C_Spell.GetSpellSubtext(id))
-            end
-        end
-    end
     for _, button in ipairs(buttons) do
         UpdateButton(button)
     end
@@ -321,7 +313,7 @@ local function Report()
             found = found + 1
             local known = color == TRAIN_COLOR and ", у учителя доступен " or ", выучен "
             print(("  %s: %s, уровень %d%s"):format(button:GetName(), C_Spell.GetSpellName(spellID) or spellID,
-                rank, top and (known .. (top == "+" and "следующий" or top)) or ""))
+                rank, top and (known .. top) or ""))
         end
     end
     if found == 0 then
@@ -334,9 +326,9 @@ end
 -- Raw data for every spell button, to check what the game reports.
 local function Debug()
     ScanSpellBook()
-    print(PREFIX .. "невыученных заклинаний в книге: " .. futureCount .. ".")
+    print(PREFIX .. "таблица класса: " .. (CLASS_NEXT and "есть" or "нет") .. ", раса " .. tostring(RACE) .. ", " .. tostring(FACTION) .. ".")
     for name, rank in pairs(trainable) do
-        print(("  у учителя: %s, уровень %s"):format(name, tostring(rank)))
+        print(("  из окна учителя: %s, уровень %s"):format(name, tostring(rank)))
     end
     for _, button in ipairs(buttons) do
         local kind, id, subType = GetActionInfo(button.action or 0)
@@ -345,11 +337,12 @@ local function Debug()
             if spellID then
                 local name = C_Spell.GetSpellName(spellID)
                 local byName = name and C_Spell.GetSpellInfo(name)
-                local highest = C_ActionBar.IsHighestSpellRank and C_ActionBar.IsHighestSpellRank(spellID)
-                print(("%s %s id=%s name=%s sub=%s book=%s train=%s byName=%s lowBook=%s highest=%s"):format(
+                local nextRank = name and NextRank(spellID, name)
+                print(("%s %s id=%s name=%s sub=%s book=%s next=%s@%s known=%s byName=%s lowBook=%s"):format(
                     button:GetName(), kind, tostring(spellID), tostring(name),
-                    tostring(C_Spell.GetSpellSubtext(spellID)), tostring(name and best[name]), tostring(name and trainable[name]),
-                    tostring(byName and byName.spellID), tostring(lowBook[spellID]), tostring(highest)))
+                    tostring(C_Spell.GetSpellSubtext(spellID)), tostring(name and best[name]), tostring(nextRank and nextRank[1]), tostring(nextRank and nextRank[2]),
+                    tostring(nextRank and Known(nextRank[1])),
+                    tostring(byName and byName.spellID), tostring(lowBook[spellID])))
             end
         end
     end
@@ -399,12 +392,16 @@ frame:SetScript("OnEvent", function(self, event)
                 DB[key] = value
             end
         end
-        DB.dump = {}
+        DB.dump = nil
         DB.chars = DB.chars or {}
         local key = (UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "?")
         DB.chars[key] = DB.chars[key] or {}
         CHAR = DB.chars[key]
         CHAR.trainer = CHAR.trainer or {}
+        local _, class = UnitClass("player")
+        CLASS_NEXT = RankWatchNext and RankWatchNext[class]
+        RACE = select(3, UnitRace("player"))
+        FACTION = UnitFactionGroup("player")
         CollectButtons()
         -- An event name this client does not know makes RegisterEvent throw.
         for name in pairs(SPELL_EVENTS) do
