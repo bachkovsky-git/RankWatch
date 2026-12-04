@@ -5,16 +5,23 @@ local spells = { -- id -> {name, subtext}
     [17] = {"Слово силы: Щит", "Уровень 1"}, [586] = {"Уход в тень", ""},
     [100] = {"Только имя", "Уровень 1"}, [101] = {"Только имя", "Уровень 4"},
     [592] = {"Слово силы: Щит", "Уровень 2"}, [600] = {"Слово силы: Щит", "Уровень 3"},
-    [984] = {"Кара", "Уровень 4"},
+    [984] = {"Кара", "Уровень 4"}, [9484] = {"Сковывание нежити", ""},
 }
 -- ещё не выучены: id -> уровень изучения
 local future = { [592] = 12, [600] = 18, [984] = 14 }
 local playerLevel = 14
 UnitLevel = function() return playerLevel end
-local book = {585, 591, 598, 2050, 2052, 17, 586, 100, 592, 600, 984}  -- 101 выучен, но в книге не показан
-local byName = { ["Кара"] = 598, ["Малое исцеление"] = 2052, ["Слово силы: Щит"] = 17, ["Только имя"] = 101, ["Уход в тень"] = 586 }
+UnitName = function() return "Тест" end
+strjoin = function(sep, ...) return table.concat({...}, sep) end
+tostringall = function(...) local t = {...}; for i = 1, select("#", ...) do t[i] = tostring(t[i]) end; return unpack(t, 1, select("#", ...)) end
+-- окно учителя: Оковы без текста ранга на панели, у учителя уровень 2
+local services = { {"Сковывание нежити", "available", nil, 10, "Уровень 2"}, {"Кара", "used", nil, 1, "Уровень 1"} }
+GetNumTrainerServices = function() return #services end
+GetTrainerServiceInfo = function(i) return unpack(services[i], 1, 5) end
+local book = {9484, 585, 591, 598, 2050, 2052, 17, 586, 100, 592, 600, 984}  -- 101 выучен, но в книге не показан
+local byName = { ["Сковывание нежити"] = 9484,  ["Кара"] = 598, ["Малое исцеление"] = 2052, ["Слово силы: Щит"] = 17, ["Только имя"] = 101, ["Уход в тень"] = 586 }
 local actions = { [1] = {"spell", 591}, [2] = {"spell", 598}, [3] = {"spell", 2050}, [4] = {"spell", 17},
-    [5] = {"spell", 586}, [6] = {"macro", 585, "spell"}, [7] = {"item", 5}, [8] = {"spell", 100} }
+    [5] = {"spell", 586}, [6] = {"macro", 585, "spell"}, [7] = {"item", 5}, [8] = {"spell", 100}, [9] = {"spell", 9484} }
 
 wipe = function(t) for k in pairs(t) do t[k] = nil end end
 Enum = { SpellBookSpellBank = { Player = 0 }, SpellBookItemType = { Spell = 1, FutureSpell = 2 } }
@@ -74,6 +81,13 @@ actions[1] = {"spell", 2052}; ActionButton1:Update()
 assert(shown(1) == false, "снятие подсветки после замены")
 playerLevel = 18; handler(f, "PLAYER_LEVEL_UP"); for _, t in ipairs(timers) do t() end
 assert(shown(4) == "1/3", "новый уровень персонажа открыл следующий ранг у учителя")
+assert(shown(9) == false, "до визита к учителю про Сковывание нежити ничего не известно")
+handler(f, "TRAINER_SHOW"); for _, t in ipairs(timers) do t() end
+assert(shown(9) == "1/2" and orange(9), "ранг из окна учителя")
+services[1][2] = "used"; book[#book + 1] = 9485; spells[9485] = {"Сковывание нежити", "Уровень 2"}; byName["Сковывание нежити"] = 9485
+handler(f, "TRAINER_UPDATE"); for _, t in ipairs(timers) do t() end
+assert(shown(9) == "1/2" and not orange(9), "после покупки сияние красное: выучен старший ранг")
+assert(#RankWatchDB.dump > 0, "диагностика сохранена")
 SlashCmdList.RANKWATCH("toggle"); assert(shown(3) == false, "выключение")
 SlashCmdList.RANKWATCH("toggle"); SlashCmdList.RANKWATCH(""); SlashCmdList.RANKWATCH("debug")
 print("OK")

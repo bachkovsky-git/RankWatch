@@ -3,7 +3,7 @@
 ## Notes: Highlights action bar spells that are not your highest learned rank.
 ## Notes-ruRU: Подсвечивает на панелях заклинания, стоящие не максимального выученного уровня.
 ## Author: bachkovsky
-## Version: 1.2.0
+## Version: 1.3.0
 ## SavedVariables: RankWatchDB
 
 RankWatch.lua
