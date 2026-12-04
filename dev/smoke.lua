@@ -4,14 +4,20 @@ local spells = { -- id -> {name, subtext}
     [2050] = {"Малое исцеление", "Уровень 1"}, [2052] = {"Малое исцеление", "Уровень 2"},
     [17] = {"Слово силы: Щит", "Уровень 1"}, [586] = {"Уход в тень", ""},
     [100] = {"Только имя", "Уровень 1"}, [101] = {"Только имя", "Уровень 4"},
+    [592] = {"Слово силы: Щит", "Уровень 2"}, [600] = {"Слово силы: Щит", "Уровень 3"},
+    [984] = {"Кара", "Уровень 4"},
 }
-local book = {585, 591, 598, 2050, 2052, 17, 586, 100}  -- 101 выучен, но в книге не показан
+-- ещё не выучены: id -> уровень изучения
+local future = { [592] = 12, [600] = 18, [984] = 14 }
+local playerLevel = 14
+UnitLevel = function() return playerLevel end
+local book = {585, 591, 598, 2050, 2052, 17, 586, 100, 592, 600, 984}  -- 101 выучен, но в книге не показан
 local byName = { ["Кара"] = 598, ["Малое исцеление"] = 2052, ["Слово силы: Щит"] = 17, ["Только имя"] = 101, ["Уход в тень"] = 586 }
 local actions = { [1] = {"spell", 591}, [2] = {"spell", 598}, [3] = {"spell", 2050}, [4] = {"spell", 17},
     [5] = {"spell", 586}, [6] = {"macro", 585, "spell"}, [7] = {"item", 5}, [8] = {"spell", 100} }
 
 wipe = function(t) for k in pairs(t) do t[k] = nil end end
-Enum = { SpellBookSpellBank = { Player = 0 }, SpellBookItemType = { Spell = 1 } }
+Enum = { SpellBookSpellBank = { Player = 0 }, SpellBookItemType = { Spell = 1, FutureSpell = 2 } }
 C_Spell = {
     GetSpellSubtext = function(id) return spells[id] and spells[id][2] end,
     GetSpellName = function(id) return spells[id] and spells[id][1] end,
@@ -21,8 +27,9 @@ C_SpellBook = {
     GetNumSpellBookSkillLines = function() return 1 end,
     GetSpellBookSkillLineInfo = function() return { itemIndexOffset = 0, numSpellBookItems = #book } end,
     GetSpellBookItemInfo = function(slot) local id = book[slot]
-        return { spellID = id, actionID = id, itemType = 1, name = spells[id][1], subName = spells[id][2], isPassive = false } end,
+        return { spellID = id, actionID = id, itemType = future[id] and 2 or 1, name = spells[id][1], subName = spells[id][2], isPassive = false } end,
     IsSpellBookItemLowRank = function() return false end,
+    GetSpellBookItemLevelLearned = function(slot) return future[book[slot]] or 1 end,
 }
 C_ActionBar = {}
 C_Texture = { GetAtlasInfo = function() return {} end }
@@ -31,9 +38,10 @@ local timers = {}
 C_Timer = { After = function(_, f) timers[#timers + 1] = f end }
 local function region()
     local r = { shown = false }
-    for _, m in ipairs{"SetSize", "SetDesaturated", "SetLooping", "SetTarget", "SetDuration", "SetFlipBookRows", "SetFlipBookColumns", "SetFlipBookFrames", "SetFlipBookFrameWidth", "SetFlipBookFrameHeight", "Play", "Stop", "SetScript", "SetAtlas", "SetPoint", "SetVertexColor", "SetAllPoints", "SetColorTexture", "SetTextColor"} do r[m] = function() end end
+    for _, m in ipairs{"SetSize", "SetVertexColor", "SetDesaturated", "SetLooping", "SetTarget", "SetDuration", "SetFlipBookRows", "SetFlipBookColumns", "SetFlipBookFrames", "SetFlipBookFrameWidth", "SetFlipBookFrameHeight", "Play", "Stop", "SetScript", "SetAtlas", "SetPoint", "SetVertexColor", "SetAllPoints", "SetColorTexture", "SetTextColor"} do r[m] = function() end end
     r.Show = function(s) s.shown = true end; r.Hide = function(s) s.shown = false end
     r.SetText = function(s, t) s.text = t end
+    r.SetTextColor = function(s, red, green) s.orange = green > 0.3 end
     r.CreateTexture = region; r.CreateAnimationGroup = region; r.CreateAnimation = region
     return r
 end
@@ -54,14 +62,18 @@ handler(f, "PLAYER_LOGIN")
 for _, t in ipairs(timers) do t() end
 
 local function shown(i) local m = _G["ActionButton" .. i].RankWatchMark; return m and m.border.shown and m.text.text or false end
-local expect = { [1] = "2/3", [2] = false, [3] = "1/2", [4] = false, [5] = false, [6] = false, [7] = false, [8] = "1/4" }
+local function orange(i) return _G["ActionButton" .. i].RankWatchMark.text.orange end
+local expect = { [1] = "2/3", [2] = "3/4", [3] = "1/2", [4] = "1/2", [5] = false, [6] = false, [7] = false, [8] = "1/4" }
 for i, want in pairs(expect) do
     assert(shown(i) == want, ("кнопка %d: ожидалось %s, получено %s"):format(i, tostring(want), tostring(shown(i))))
 end
+assert(not orange(1) and orange(2) and orange(4), "цвета: красный для выученного, оранжевый для учителя")
 SlashCmdList.RANKWATCH("macros")
 assert(shown(6) == "1/3", "макрос после /rw macros")
-actions[1] = {"spell", 598}; ActionButton1:Update()
+actions[1] = {"spell", 2052}; ActionButton1:Update()
 assert(shown(1) == false, "снятие подсветки после замены")
+playerLevel = 18; handler(f, "PLAYER_LEVEL_UP"); for _, t in ipairs(timers) do t() end
+assert(shown(4) == "1/3", "новый уровень персонажа открыл следующий ранг у учителя")
 SlashCmdList.RANKWATCH("toggle"); assert(shown(3) == false, "выключение")
 SlashCmdList.RANKWATCH("toggle"); SlashCmdList.RANKWATCH(""); SlashCmdList.RANKWATCH("debug")
 print("OK")

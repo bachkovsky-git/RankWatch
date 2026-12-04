@@ -8,8 +8,8 @@ local BARS = {
 }
 local BORDER_ATLAS = "UI-HUD-ActionBar-IconFrame-Border"
 local GLOW_ATLAS = "UI-HUD-ActionBar-Proc-Loop-Flipbook"
-local COLOR = { 1, 0.5, 0 }
-local GLOW_COLOR = { 1, 0.1, 0.1 }
+local GLOW_COLOR = { 1, 0.1, 0.1 }    -- a higher rank is learned
+local TRAIN_COLOR = { 1, 0.55, 0 }   -- a higher rank waits at the trainer
 local PREFIX = "|cffff9933Rank Watch:|r "
 
 local DB
@@ -17,12 +17,15 @@ local defaults = { enabled = true, macros = false }
 
 local buttons = {}
 local best = {}      -- spell name -> highest learned rank number
+local trainable = {} -- spell name -> highest rank the trainer can teach at the current level
 local lowBook = {}   -- spellID -> true when the spellbook itself calls it a low rank
 local bookDirty = true
+local futureCount = 0 -- not yet learned spells the spellbook lists, for /rw debug
 local pending = false
 
 local PLAYER_BANK = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or 0
 local SPELL_ITEM = Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.Spell or 1
+local FUTURE_ITEM = Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.FutureSpell or 2
 
 local function RankNumber(text)
     return text and tonumber(text:match("%d+")) or nil
@@ -35,7 +38,10 @@ end
 local function ScanSpellBook()
     wipe(best)
     wipe(lowBook)
+    wipe(trainable)
+    futureCount = 0
     bookDirty = false
+    local level = UnitLevel("player")
     for line = 1, C_SpellBook.GetNumSpellBookSkillLines() do
         local info = C_SpellBook.GetSpellBookSkillLineInfo(line)
         if info then
@@ -50,6 +56,17 @@ local function ScanSpellBook()
                     if id and C_SpellBook.IsSpellBookItemLowRank
                         and C_SpellBook.IsSpellBookItemLowRank(slot, PLAYER_BANK) then
                         lowBook[id] = true
+                    end
+                elseif item and item.itemType == FUTURE_ITEM and not item.isPassive and not item.isOffSpec then
+                    -- Not learned yet. The spellbook treats such a spell as waiting at the
+                    -- trainer once the character has reached the level it is learned at.
+                    local id = item.spellID or item.actionID
+                    local rank = RankNumber(item.subName) or (id and SpellRank(id))
+                    local learnedAt = C_SpellBook.GetSpellBookItemLevelLearned(slot, PLAYER_BANK)
+                    futureCount = futureCount + 1
+                    if rank and item.name and learnedAt and learnedAt <= level
+                        and rank > (trainable[item.name] or 0) then
+                        trainable[item.name] = rank
                     end
                 end
             end
@@ -71,7 +88,8 @@ local function BestRank(name)
     return rank
 end
 
--- Returns rank, bestRank when spellID is a lower rank of a learned spell.
+-- Returns rank, bestRank, color when spellID is a lower rank of a learned spell
+-- or of a spell the trainer can teach now.
 local function LowRank(spellID)
     if bookDirty then
         ScanSpellBook()
@@ -81,11 +99,15 @@ local function LowRank(spellID)
     if name and rank then
         local top = BestRank(name)
         if rank < top then
-            return rank, top
+            return rank, top, GLOW_COLOR
+        end
+        local train = trainable[name]
+        if train and rank < train then
+            return rank, train, TRAIN_COLOR
         end
     end
     if lowBook[spellID] then
-        return rank or 0, nil
+        return rank or 0, nil, GLOW_COLOR
     end
 end
 
@@ -122,7 +144,7 @@ local function Mark(button)
         glow:SetAtlas(GLOW_ATLAS)
         glow:SetAllPoints()
         glow:SetDesaturated(true)
-        glow:SetVertexColor(GLOW_COLOR[1], GLOW_COLOR[2], GLOW_COLOR[3])
+        mark.tint = glow
         local loop = border:CreateAnimationGroup()
         loop:SetLooping("REPEAT")
         local flip = loop:CreateAnimation("FlipBook")
@@ -141,31 +163,33 @@ local function Mark(button)
         if HasAtlas(BORDER_ATLAS) then
             border:SetAtlas(BORDER_ATLAS, true)
             border:SetPoint("TOPLEFT")
-            border:SetVertexColor(GLOW_COLOR[1], GLOW_COLOR[2], GLOW_COLOR[3], 1)
+            mark.tint = border
         else
             border:SetAllPoints(button.icon or button)
-            border:SetColorTexture(GLOW_COLOR[1], GLOW_COLOR[2], GLOW_COLOR[3], 0.3)
+            border:SetColorTexture(1, 1, 1, 0.3)
+            mark.tint = border
         end
     end
     mark.border = border
     local text = (button.TextOverlayContainer or button):CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
     text:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", 4, 4)
-    text:SetTextColor(COLOR[1], COLOR[2], COLOR[3])
     mark.text = text
     button.RankWatchMark = mark
     return mark
 end
 
 local function UpdateButton(button)
-    local rank, top
+    local rank, top, color
     if DB.enabled and button.action then
         local spellID = ActionSpell(button.action)
         if spellID then
-            rank, top = LowRank(spellID)
+            rank, top, color = LowRank(spellID)
         end
     end
     if rank then
         local mark = Mark(button)
+        mark.tint:SetVertexColor(color[1], color[2], color[3])
+        mark.text:SetTextColor(color[1], color[2], color[3])
         mark.border:Show()
         mark.text:SetText(top and (rank .. "/" .. top) or tostring(rank))
         mark.text:Show()
@@ -208,18 +232,19 @@ local function Report()
     local found = 0
     for _, button in ipairs(buttons) do
         local spellID = button.action and ActionSpell(button.action)
-        local rank, top
+        local rank, top, color
         if spellID then
-            rank, top = LowRank(spellID)
+            rank, top, color = LowRank(spellID)
         end
         if rank then
             found = found + 1
+            local known = color == TRAIN_COLOR and ", у учителя доступен " or ", выучен "
             print(("  %s: %s, уровень %d%s"):format(button:GetName(), C_Spell.GetSpellName(spellID) or spellID,
-                rank, top and (", выучен " .. top) or ""))
+                rank, top and (known .. top) or ""))
         end
     end
     if found == 0 then
-        print(PREFIX .. "на панелях все заклинания максимального выученного уровня.")
+        print(PREFIX .. "на панелях все заклинания максимального доступного уровня.")
     else
         print(PREFIX .. "заклинаний не максимального уровня: " .. found .. ".")
     end
@@ -228,6 +253,10 @@ end
 -- Raw data for every spell button, to check what the game reports.
 local function Debug()
     ScanSpellBook()
+    print(PREFIX .. "невыученных заклинаний в книге: " .. futureCount .. ".")
+    for name, rank in pairs(trainable) do
+        print(("  у учителя: %s, уровень %d"):format(name, rank))
+    end
     for _, button in ipairs(buttons) do
         local kind, id, subType = GetActionInfo(button.action or 0)
         if kind == "spell" or kind == "macro" then
@@ -236,9 +265,9 @@ local function Debug()
                 local name = C_Spell.GetSpellName(spellID)
                 local byName = name and C_Spell.GetSpellInfo(name)
                 local highest = C_ActionBar.IsHighestSpellRank and C_ActionBar.IsHighestSpellRank(spellID)
-                print(("%s %s id=%s name=%s sub=%s book=%s byName=%s lowBook=%s highest=%s"):format(
+                print(("%s %s id=%s name=%s sub=%s book=%s train=%s byName=%s lowBook=%s highest=%s"):format(
                     button:GetName(), kind, tostring(spellID), tostring(name),
-                    tostring(C_Spell.GetSpellSubtext(spellID)), tostring(name and best[name]),
+                    tostring(C_Spell.GetSpellSubtext(spellID)), tostring(name and best[name]), tostring(name and trainable[name]),
                     tostring(byName and byName.spellID), tostring(lowBook[spellID]), tostring(highest)))
             end
         end
@@ -271,7 +300,7 @@ end
 
 local SPELL_EVENTS = {
     SPELLS_CHANGED = true, LEARNED_SPELL_IN_SKILL_LINE = true, LEARNED_SPELL_IN_TAB = true,
-    SPELL_TEXT_UPDATE = true, PLAYER_ENTERING_WORLD = true,
+    SPELL_TEXT_UPDATE = true, PLAYER_ENTERING_WORLD = true, PLAYER_LEVEL_UP = true,
 }
 local BAR_EVENTS = {
     "ACTIONBAR_SLOT_CHANGED", "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR",
