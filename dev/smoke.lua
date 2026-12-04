@@ -31,19 +31,20 @@ local timers = {}
 C_Timer = { After = function(_, f) timers[#timers + 1] = f end }
 local function region()
     local r = { shown = false }
-    for _, m in ipairs{"SetAtlas", "SetPoint", "SetVertexColor", "SetAllPoints", "SetColorTexture", "SetTextColor"} do r[m] = function() end end
+    for _, m in ipairs{"SetSize", "SetDesaturated", "SetLooping", "SetTarget", "SetDuration", "SetFlipBookRows", "SetFlipBookColumns", "SetFlipBookFrames", "SetFlipBookFrameWidth", "SetFlipBookFrameHeight", "Play", "Stop", "SetScript", "SetAtlas", "SetPoint", "SetVertexColor", "SetAllPoints", "SetColorTexture", "SetTextColor"} do r[m] = function() end end
     r.Show = function(s) s.shown = true end; r.Hide = function(s) s.shown = false end
     r.SetText = function(s, t) s.text = t end
+    r.CreateTexture = region; r.CreateAnimationGroup = region; r.CreateAnimation = region
     return r
 end
 hooksecurefunc = function(t, k, f) local o = t[k]; t[k] = function(...) o(...); f(...) end end
 for i = 1, 12 do
     _G["ActionButton" .. i] = { action = i, Update = function() end, GetName = function() return "ActionButton" .. i end,
-        CreateTexture = region, CreateFontString = region }
+        CreateTexture = region, CreateFontString = region, GetSize = function() return 45, 45 end }
 end
 SlashCmdList = {}
 local handler
-CreateFrame = function() return { RegisterEvent = function(_, e) if e == "LEARNED_SPELL_IN_TAB" then error("unknown event") end end,
+CreateFrame = function(_, _, parent) if parent then return region() end return { RegisterEvent = function(_, e) if e == "LEARNED_SPELL_IN_TAB" then error("unknown event") end end,
     SetScript = function(_, _, f) handler = f end } end
 
 assert(loadfile("RankWatch.lua"))("RankWatch")

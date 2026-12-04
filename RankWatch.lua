@@ -7,7 +7,9 @@ local BARS = {
     "MultiBar5Button", "MultiBar6Button", "MultiBar7Button",
 }
 local BORDER_ATLAS = "UI-HUD-ActionBar-IconFrame-Border"
+local GLOW_ATLAS = "UI-HUD-ActionBar-Proc-Loop-Flipbook"
 local COLOR = { 1, 0.5, 0 }
+local GLOW_COLOR = { 1, 0.1, 0.1 }
 local PREFIX = "|cffff9933Rank Watch:|r "
 
 local DB
@@ -99,20 +101,51 @@ local function ActionSpell(slot)
     end
 end
 
+local function HasAtlas(atlas)
+    return C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) ~= nil
+end
+
 local function Mark(button)
     local mark = button.RankWatchMark
     if mark then
         return mark
     end
     mark = {}
-    local border = button:CreateTexture(nil, "OVERLAY", nil, 2)
-    if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(BORDER_ATLAS) then
-        border:SetAtlas(BORDER_ATLAS, true)
-        border:SetPoint("TOPLEFT")
-        border:SetVertexColor(COLOR[1], COLOR[2], COLOR[3], 1)
+    local border
+    if HasAtlas(GLOW_ATLAS) then
+        -- The game's own proc glow that runs around the button, recoloured red.
+        border = CreateFrame("Frame", nil, button)
+        local width, height = button:GetSize()
+        border:SetSize(width * 1.4, height * 1.4)
+        border:SetPoint("CENTER")
+        local glow = border:CreateTexture(nil, "ARTWORK")
+        glow:SetAtlas(GLOW_ATLAS)
+        glow:SetAllPoints()
+        glow:SetDesaturated(true)
+        glow:SetVertexColor(GLOW_COLOR[1], GLOW_COLOR[2], GLOW_COLOR[3])
+        local loop = border:CreateAnimationGroup()
+        loop:SetLooping("REPEAT")
+        local flip = loop:CreateAnimation("FlipBook")
+        flip:SetTarget(glow)
+        flip:SetDuration(1)
+        flip:SetFlipBookRows(6)
+        flip:SetFlipBookColumns(5)
+        flip:SetFlipBookFrames(30)
+        flip:SetFlipBookFrameWidth(0)
+        flip:SetFlipBookFrameHeight(0)
+        border:SetScript("OnShow", function() loop:Play() end)
+        border:SetScript("OnHide", function() loop:Stop() end)
+        loop:Play()
     else
-        border:SetAllPoints(button.icon or button)
-        border:SetColorTexture(COLOR[1], COLOR[2], COLOR[3], 0.3)
+        border = button:CreateTexture(nil, "OVERLAY", nil, 2)
+        if HasAtlas(BORDER_ATLAS) then
+            border:SetAtlas(BORDER_ATLAS, true)
+            border:SetPoint("TOPLEFT")
+            border:SetVertexColor(GLOW_COLOR[1], GLOW_COLOR[2], GLOW_COLOR[3], 1)
+        else
+            border:SetAllPoints(button.icon or button)
+            border:SetColorTexture(GLOW_COLOR[1], GLOW_COLOR[2], GLOW_COLOR[3], 0.3)
+        end
     end
     mark.border = border
     local text = (button.TextOverlayContainer or button):CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
