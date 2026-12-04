@@ -9,7 +9,7 @@ local BARS = {
 local BORDER_ATLAS = "UI-HUD-ActionBar-IconFrame-Border"
 local GLOW_ATLAS = "UI-HUD-ActionBar-Proc-Loop-Flipbook"
 local GLOW_COLOR = { 1, 0.1, 0.1 }    -- a higher rank is learned
-local TRAIN_COLOR = { 1, 0.55, 0 }   -- a higher rank waits at the trainer
+local TRAIN_COLOR = { 0.68, 0.8, 0.95, 0.5 } -- a higher rank waits at the trainer: pale and half transparent
 local PREFIX = "|cffff9933Rank Watch:|r "
 
 local DB
@@ -261,7 +261,7 @@ local function UpdateButton(button)
     end
     if rank then
         local mark = Mark(button)
-        mark.tint:SetVertexColor(color[1], color[2], color[3])
+        mark.tint:SetVertexColor(color[1], color[2], color[3], color[4] or 1)
         mark.text:SetTextColor(color[1], color[2], color[3])
         mark.border:Show()
         mark.text:SetText(top and (rank .. "/" .. top) or tostring(rank))
